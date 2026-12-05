@@ -1,71 +1,128 @@
 ---
 name: sims4-to-gta5-clothing
-description: Convert The Sims 4 clothing (FBX/.blend) into GTA 5 freemode ped clothing (mp_f/mp_m_freemode_01) with Blender + Sollumz, refitted to the GTA body and verified before delivery.
+description: Use when the user wants to convert, port or refit Sims 4 / TS4 / CC clothing (Sims 4 Studio .blend or FBX, s4studio_mesh) into GTA V / GTA 5 / FiveM / alt:V / RageMP freemode ped clothing (mp_f_freemode_01, mp_m_freemode_01: jbib, uppr, lowr ...), or to fix such a conversion that clips, hugs the body, shows seams or z-fighting in OpenIV. Produces CodeWalker XML (gen8 + gen9) via Blender + Sollumz, verified with renders.
 ---
 
-# Sims 4 → GTA 5: clothing for the freemode ped
+# Sims 4 → GTA V: clothing for the freemode ped
 
-Reply in the user's language. The result is CodeWalker XML (`.ydd.xml` + `.ytd.xml` + `.dds` folders) for gen8 and gen9, a `.blend` scene and preview renders.
+Reply in the user's language. Output: CodeWalker XML (`.ydd.xml` + embedded texture folder) for gen8 (legacy) and gen9
+(Enhanced), diffuse textures for the `.ytd`, the `.blend` scene and QA renders.
 
-## 0. Inputs
-- The Sims 4 source: FBX or .blend (garment meshes `s4studio_mesh_*`, the Sims rig, Sims body meshes `top`/`bottom`) and textures: several diffuse swatches (PNG 2048×4096 with alpha), `normal.png`, `specular.png`, `specular.mask.png`.
-- The GTA body in XML: `mp_f_freemode_01.yft.xml` (skeleton) and the slot body parts (`uppr_*`, `lowr_*`, `feet_*`, `head_*` `.ydd.xml`).
-- If the user gives a GTA model someone else already converted and it has problems (stacked layers, ragged seams), ask for the Sims source and start over. Patching someone else's layers does not work.
+Everything below is scripted in `scripts/` next to this file (called `$S` here). Run the scripts, read their printed
+numbers, look at the renders. Only edit a script when a garment needs something it doesn't cover.
+
+| step | script | runs in |
+|---|---|---|
+| environment | `setup_env.sh` | shell |
+| 1 extract the Sims scene | `01_extract_sims.py` | Blender |
+| 2 refit to the GTA body | `02_fit.py` | python3 |
+| 3 skin weights | `03_weights.py` | python3 |
+| 4 textures | `04_textures.py` | python3 + ImageMagick |
+| 5 build + export | `05_build_blender.py` | Blender + Sollumz |
+| 6 patch metadata + zip | `06_patch_and_pack.py` | python3 |
+| 7 QA renders | `07_render_check.py`, `contact_sheet.py`, `check_tangents.py` | Blender / python3 |
+
+## 0. Inputs (ask for anything missing)
+- **Sims source**: Sims 4 Studio `.blend` or `.fbx` export of the garment. It holds the garment `s4studio_mesh_*`, the Sims
+  rig and the bare Sims body `top`/`bottom`. Plus textures: diffuse swatches (PNG 2048×4096 with alpha), `normal.png`,
+  `specular.png`.
+- **GTA body as CodeWalker XML**: `mp_f_freemode_01.yft.xml` (or `mp_m_…`) and the body parts of the slot:
+  `uppr_*_r.ydd.xml`, `lowr_*_r.ydd.xml`, and for renders also `head_*`, `feet_*`. The user exports them from
+  OpenIV/CodeWalker.
+- If the user brings a GTA model someone else already converted and it has stacked layers or ragged seams, ask for the Sims
+  source and start over. Patching someone else's hidden layers never worked.
+- Slot names: tops → `jbib_000_u` (template body part `uppr`), trousers → `lowr_000_u` (template `lowr`, use
+  `--keep-legs` in step 3).
 
 ## 1. Environment
-- Network access is required. If `curl` gets 403 from the proxy, the domains are added in the cloud environment settings (▾ next to the chat title → Edit cloud environment → Network access: Custom), NOT in "Site permissions" (that only controls the browser). New settings apply only in a new chat. Domains: download.blender.org, github.com, codeload.github.com, objects.githubusercontent.com, api.github.com, raw.githubusercontent.com, pypi.org, files.pythonhosted.org.
-- Blender 4.5 LTS (linux tar.xz from download.blender.org) and Sollumz (git clone of the latest release; check `blender_manifest.toml` for compatibility). In Blender's Python: `ensurepip`, `pip install szio==<version from Sollumz/dependencies.py>`, scipy. Symlink the add-on into `~/.config/blender/<ver>/scripts/addons/Sollumz`.
-- Importing the body: `import_settings.dwd_import_external_skeleton='SAVED'`, `dwd_import_external_skeleton_saved_path=<yft.xml>`, `split_by_group=False`, `bpy.ops.sollumz.import_assets(directory=..., files=[{'name': ...}])`.
+```bash
+bash $S/setup_env.sh          # Blender 4.5 LTS + latest Sollumz + szio + scipy into /opt, prints BLENDER=...
+```
+It needs network access. If downloads get 403 from the proxy, the domains have to be allowed in the **cloud environment**
+settings (chat title ▾ → Edit cloud environment → Network access: Custom), not in "Site permissions" (that is only the
+browser). Domains: download.blender.org, github.com, codeload.github.com, objects.githubusercontent.com,
+api.github.com, raw.githubusercontent.com, pypi.org, files.pythonhosted.org. A new chat picks the change up. In Claude
+Code on your own machine the same script works, or point `$BLENDER` at an installed Blender 4.x with Sollumz.
 
-## 2. Analyse the source
-1. Export from the .blend/FBX: vertices in world space, polygons, UV0 per loop, weights by vertex-group name; the same for the Sims body meshes `top`/`bottom`; rig bone positions (`head_local` in world space).
-2. The garment is `s4studio_mesh_*`, NOT `top`/`bottom` (those are the bare Sims body). Mixing them up has already cost a full redo.
-3. Find connected components (weld vertices by position at 1e-5). Render them colour-coded and textured. Remove transparent placeholders (components whose UVs land on diffuse alpha < 128): hands, neck fillers and the like.
-4. Check for duplicate faces (double-sided areas). Do not delete them; they are handled in step 5.
+## 2. Extract and inspect
+```bash
+$BLENDER -b --factory-startup --python $S/01_extract_sims.py -- hoodie.blend work/sims.pkl
+```
+It prints every mesh with vertex count and bbox. **The garment is `s4studio_mesh_*`, not `top`/`bottom`.** Those are
+the bare Sims body, and fitting them gives skin-tight clothes (this mistake already cost a full redo). Pass
+`--garment NAME` / `--body NAME` if names differ.
 
-## 3. Refit to the GTA body (the core)
-- Bone retarget (LBS with the Sims weights): for each chain (clavicle/upper arm/forearm/hand L and R; neck; head), rotation plus scale along the bone, Sims → GTA. Torso: a piecewise-linear height map by landmarks (crotch, pelvis, neck) Sims → GTA, plus a Y offset.
-- Then the body delta: for each garment point find the closest point on the retargeted Sims body, find where that point lands on the GTA body, and move the garment by that difference (`corr = closest_on_GTA(cs) - cs`). Do NOT recompute the fabric offset along the GTA body normal: that creates bulges on the sides and waist.
-- Smooth the correction field over the welded topology (about 25–60 iterations).
-- Clearance 8–12 mm: test only against the GTA torso and arms (exclude thighs and hands, otherwise you get false pushes); several rounds with the push smoothed.
-- Armpits: the sleeve often enters the side panel. Push sleeve points out of the torso panel and relax the area (Taubin λ = 0.5 / μ = −0.52).
-- Crumpled areas (pocket slits, side seams): local Taubin smoothing with a soft weight, then re-check clearance.
-- Trousers from Sims: remap height by crotch/knee/waist; pull the waistband in to close the seam with the torso.
-- NEVER hide one surface 1–5 mm under another to "glue" them: in OpenIV and in game it shows through as jagged teeth. Either delete the doubled layer or, only for the inside of double-sided areas, offset it by at least 1.5 mm.
+## 3. Refit (`02_fit.py`)
+```bash
+python3 $S/02_fit.py --sims work/sims.pkl --skel mp_f_freemode_01.yft.xml \
+  --body uppr_015_r.ydd.xml lowr_015_r.ydd.xml --diffuse 1.png --out work/fit.pkl \
+  [--relax-box 0.09,0.37,-0.06,0.18,0.13]   # optional: smooth crumpled pocket openings
+```
+What it does, and why:
+- Bone retarget with the Sims weights: rotation plus scale along the bone per chain (clavicle/upper arm/forearm/hand,
+  neck, head). The torso uses a piecewise height map from crotch/pelvis/neck landmarks (auto-measured; override with
+  `--crotch SIMS_Z,GTA_Z`) and a `--y-shift` (0.022).
+- **Body delta**: each cloth point moves exactly as the body surface under it moved Sims→GTA. This keeps the original
+  ease and cut. `--mode ease` (re-applying the offset along the GTA normal) exists only for comparison, because it bulges
+  the sides and waist.
+- Smoothing of that correction field (`--smooth 25`). Clearance `--clear 0.012` against GTA torso and arms only:
+  thighs and hands cause false pushes.
+- Armpits: sleeve points inside the side panel are pushed out, then Taubin-relaxed (λ 0.5 / μ −0.52) and re-cleared.
+- Components that are fully transparent on the diffuse (hand/neck placeholders) are dropped automatically.
 
-## 4. Skin weights
-- Near the skin (< 15 mm): GTA body weights (barycentric from the closest triangle of uppr/lowr). On loose fabric (> 50 mm): the Sims weights mapped to GTA bones (Clavicle, UpperArm, ArmRoll, Forearm, ForeArmRoll, Elbow, Hand, Spine1–3, Neck_1, Pelvis). Blend smoothly in between. Merge fingers and ThighRoll into Hand/Pelvis. At most 4 bones, normalised.
+Read the printout: landmarks, clearance rounds (the max should drop), `clearance 1st pct` ≥ ~8 mm.
 
-## 5. Build in Blender and export
-- Open a .blend with the imported body of the target slot (for example uppr for jbib). Create the mesh from vertices/polygons, UV `UVMap 0` plus a copy `UVMap 1`, colours `Color 1` = (1, 128/255, 0, 1) and `Color 2` = 0 via `foreach_set('color_srgb', ...)`.
-- Sims UVs: the garment is in the lower half of the 1:2 atlas → `v * 2` (or crop the needed region and remap).
-- Normals: average across UV seams, but never mix the outer and inner copies (check the sign of the dot product). Offset the inside of double-sided areas 1.5 mm inwards.
-- Material: a copy of the body's ped material; swap `DiffuseSampler`/`BumpSampler`/`SpecSampler`; set parameters with `node.set(0, value)`.
-- Replace `data` on the drawable-model object, clear and recreate vertex groups, `sz_lods.high.mesh = me`, other LODs = None. Rename (`jbib_000_u`, `lowr_000_u`, …).
-- Export: `export_settings.target_formats = {'CWXML'}`, `bpy.ops.sollumz.export_assets(directory=..., direct_export=True)` → gen8 and gen9. Binary files cannot be built here (PyMateria is Windows-only); the user runs CodeWalker → Import XML.
-- After export, patch the TextureDictionary: Usage (NORMAL/SPECULAR), MipLevels from the DDS header, Format, Unk32 = 128.
-- Check tangents: the sign of w must match the vanilla body's convention (compare with the body's uppr/lowr in a script); no zero normals; weights sum to 255.
+## 4. Weights, textures, build
+```bash
+python3 $S/03_weights.py --fit work/fit.pkl --skel mp_f_freemode_01.yft.xml --body uppr_015_r.ydd.xml lowr_015_r.ydd.xml --out work/weights.pkl
+python3 $S/04_textures.py --diffuse 1.png 2.png 3.png --normal normal.png --spec specular.png --out tex --prefix jbib --id 000
+$BLENDER -b --factory-startup --python $S/05_build_blender.py -- --fit work/fit.pkl --weights work/weights.pkl \
+  --template uppr_015_r.ydd.xml --skel mp_f_freemode_01.yft.xml --tex tex --name jbib_000_u --out export
+python3 $S/06_patch_and_pack.py --export export --tex tex --name jbib_000_u --skel mp_f_freemode_01.yft.xml --zip out/jbib_000_u_gta5.zip
+```
+- Weights: <15 mm from the skin → GTA body weights (moves like the skin); >50 mm → Sims weights mapped to GTA bones;
+  blended in between. Fingers → Hand; for tops, thighs → Pelvis. Max 4 bones.
+- Textures: the Sims atlas half (`--half lower`, the same flag in step 5 doubles UV v), transparent texels filled from the
+  nearest opaque one (no dark mip halos). Sims normal X is in alpha and Y in green, so Z is rebuilt. Swatches → `_a_`,
+  `_b_`, `_c_`… DDS with full mip chains.
+- Build: imports the GTA body part as a ready ped drawable and swaps in the garment mesh (UV0 + UV1, colours
+  `(1, 0.5, 0, 1)` / `0`, custom normals smoothed across UV seams but never between outer and inner layers). The inner
+  copy of double-sided areas is offset 1.5 mm. **Never hide a surface 1–5 mm under another to "glue" it**: OpenIV and
+  the game show it as jagged teeth and dark dots.
+- Patch: Usage, size, MipLevels and Format from the DDS headers, Unk32 128. Binary `.ydd/.ytd` can't be made here
+  (PyMateria is Windows-only), so the user runs CodeWalker → Import XML.
 
-## 6. Textures
-- Diffuse: crop the garment area, fill transparent pixels with the nearest opaque ones (distance_transform_edt indices), keep the resolution. Each Sims swatch → its own `*_diff_000_<a..d>_uni`.
-- Sims normal map: X in alpha, Y in green → rebuild Z and write RGB.
-- Specular: intensity from specular + mask, low for fabric.
-- DDS with ImageMagick: `-define dds:compression=dxt1 -define dds:mipmaps=N` (specular: dxt5). `.ytd.xml` with the real Width/Height/MipLevels.
+## 5. Verify before delivery (mandatory)
+```bash
+$BLENDER -b --factory-startup --python $S/07_render_check.py -- --blend export/jbib_000_u.blend --skel mp_f_freemode_01.yft.xml \
+  --body uppr_015_r.ydd.xml lowr_015_r.ydd.xml head_021_r.ydd.xml feet_002_u.ydd.xml \
+  --tex tex/jbib_diff_000_a_uni.png --normal tex/jbib_normal_000.png --out checks --pose
+python3 $S/contact_sheet.py checks checks/sheet.png
+python3 $S/check_tangents.py export/gen8/jbib_000_u.ydd.xml uppr_015_r.ydd.xml
+```
+Look at the sheet yourself (Read the PNG). It has four rows:
+- **clay**: red = back faces visible, which means holes, flipped faces or body poking through. A little red inside the
+  cuffs and the hood opening is normal.
+- **harsh**: a low sun shows dents, ridges, crumpled pockets and seam lines. Zoom in (crop) on anything suspicious.
+- **tex**: diffuse + normal map, checks for UV/texture mistakes.
+- **pose**: arm up, elbow bent, torso bent. Skin must not poke through at armpits/elbows/waist.
+- Tangents: the `w == formula` value must match the game body part (≈0.0). If it doesn't, normal-map lighting is flipped.
+- Compare silhouettes with the Sims source when the user cares about the cut.
 
-## 7. Verify before delivery (mandatory)
-- Cycles renders on the full body (torso/legs/feet/head from the user's XML): front, 3/4, side, back.
-- Harsh light (sun, angle 0.02) plus a "backfaces in red" shader: look for layers showing through, gaps, ragged edges; zoom into problem areas.
-- Pose: arm forward/up, elbow bent, torso bent, a step. The body must not poke through.
-- Cross-sections/silhouettes (matplotlib) of the Sims source vs the result: shape and cut must match.
-- State honestly that it has not been checked in game or in OpenIV.
+Fix by adjusting the fit (more `--smooth`, a `--relax-box`, `--clear`) and re-run steps 3–7. Say honestly that it was
+not tested in game or OpenIV.
 
-## 8. Delivery
-- Archive: gen8/, gen9/, `*.ytd.xml` with their dds folders, the skeleton, blender/*.blend, _source_png/, preview, README (what was done, how to build in CodeWalker, renaming the slot, Durty Cloth Tool for add-ons).
-- Send the preview and the zip with SendUserFile and briefly describe the changes and any known minor issues.
+## 6. Delivery
+- Send the contact sheet (or the best renders) and the zip with SendUserFile (in Claude Code: give the paths). Add a few
+  lines on what changed and any small known issues.
+- The zip README explains CodeWalker import. For add-on/FiveM packs, point to Durty Cloth Tool / `.ymt` editing for slot
+  registration.
 
-## Common complaints and their causes
-- "It hugs the body": the Sims body mesh was used instead of the garment mesh.
-- "Bulge on the side": offset along the GTA normal instead of the body delta.
-- "Line/teeth on a seam, dark dots in OpenIV": a layer hidden under another layer; remove it.
-- "Spots/ragged edges at the pocket": crumpled geometry plus harsh normal-map relief; smooth the geometry and soften the normal map locally.
-- "Odd lighting on the relief": tangent sign.
+## Common complaints → cause
+- "It hugs the body": the Sims body mesh was converted instead of `s4studio_mesh_*`.
+- "Bulge on the side / waist": `--mode ease` or no body delta.
+- "Line / teeth on a seam, dark dots in OpenIV": a hidden duplicate layer. Delete it, or offset the inner layer ≥1.5 mm.
+- "Ragged / dark spots at the pocket": crumpled geometry under a strong normal map. Use a `--relax-box` and soften the
+  normal map there.
+- "Odd lighting / relief inverted": tangent sign, see `check_tangents.py`.
+- "Body pokes through when moving": weights. Check the pose row, lower `--near` in `03_weights.py`.

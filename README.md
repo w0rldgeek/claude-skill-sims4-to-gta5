@@ -8,11 +8,14 @@ Claude does the whole job: it installs **Blender** and **Sollumz** in its own wo
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+![A Sims 4 hoodie converted to GTA V](docs/images/result.jpg)
+
 ---
 
 ## Contents
 
 - [What's inside](#whats-inside)
+- [Examples](#examples)
 - [What you get](#what-you-get)
 - [How the conversion works](#how-the-conversion-works)
 - [Requirements](#requirements)
@@ -34,6 +37,38 @@ Claude does the whole job: it installs **Blender** and **Sollumz** in its own wo
 | [`sims4-to-gta5-clothing`](sims4-to-gta5-clothing/SKILL.md) | Full pipeline from a Sims 4 FBX/.blend to `.ydd.xml` + `.ytd.xml`: mesh analysis, bone retargeting, refit without bulges or clipping, skin weights, textures (including the Sims normal-map encoding), Sollumz export, checks under harsh light and in a pose. |
 | [`gta5-clothing-texture-design`](gta5-clothing-texture-design/SKILL.md) | Print and graphic design for an existing GTA 5 garment: several concepts for your approval first, then the artwork is projected onto the 3D model (no breaks at UV seams) and packed into `.ytd`. Geometry and UVs are never touched. |
 
+Each skill ships with working **scripts** (`scripts/`), so Claude runs a tested pipeline instead of rewriting it from
+scratch every time:
+
+| Script | Step |
+|---|---|
+| `setup_env.sh` | installs Blender 4.5 LTS + the latest Sollumz (+ szio, scipy) |
+| `01_extract_sims.py` | dumps the Sims scene: garment, Sims body, weights, UVs, rig |
+| `02_fit.py` | bone retarget + body-delta refit + clearance + armpit/pocket relax |
+| `03_weights.py` | GTA weights near the skin, Sims weights on loose fabric |
+| `04_textures.py` | Sims atlas → GTA diffuse/normal/spec PNG + DDS (mips to 4×4) |
+| `05_build_blender.py` | builds the ped drawable in Sollumz and exports gen8 + gen9 XML |
+| `06_patch_and_pack.py` | fixes texture metadata, writes the `.ytd.xml` files, zips everything |
+| `07_render_check.py`, `contact_sheet.py`, `check_tangents.py` | QA renders (clay / harsh light / textured / pose) and the tangent check |
+| `posmap.py`, `place_art.py` | (design) texel → 3D map and true-to-size, seam-free placement of prints |
+
+The scripts also work without Claude: every one has `--help`-style usage at the top of the file.
+
+## Examples
+
+The refit keeps the original cut. Top row: the Sims 4 source; bottom row: the same garment on the GTA V freemode body.
+
+![Before and after the refit](docs/images/fit_compare.jpg)
+
+Every conversion ends with a QA sheet. Clay: red means back faces showing (holes, body poking through). Harsh: a low sun
+shows dents and seams. Then the textured version and a pose test:
+
+![QA sheet](docs/images/qa_sheet.jpg)
+
+The design skill places artwork at real-world size and projects it over UV seams (example art):
+
+![Design example](docs/images/design_example.jpg)
+
 ## What you get
 
 ```
@@ -48,8 +83,8 @@ Claude does the whole job: it installs **Blender** and **Sollumz** in its own wo
 ├── mp_f_freemode_01.yft.xml      # skeleton used
 ├── blender/<item>.blend          # Sollumz scene, editable
 ├── _source_png/                  # all textures as PNG
-├── preview.png                   # renders on the body
-└── README.txt                    # what was done + how to build
+├── preview/                      # QA renders on the body
+└── README.txt                    # how to build in CodeWalker
 ```
 
 Every Sims colour swatch becomes its own texture variant (`a`, `b`, `c`, `d` …).
@@ -90,9 +125,10 @@ Note: browser "Site permissions" do not control this, and new network settings u
 
 ## Installation
 
-**Claude (claude.ai / desktop / mobile)**
+**Claude (claude.ai / desktop)**
 1. Download this repository (Code → Download ZIP).
-2. Zip each skill folder separately so that `SKILL.md` sits inside it (for example `sims4-to-gta5-clothing.zip`).
+2. Zip each skill folder separately, **with its `scripts/` folder**, so that `SKILL.md` sits inside it (for example
+   `sims4-to-gta5-clothing.zip`).
 3. Upload the zip in Claude's settings, in the skills section.
 
 **Claude Code**
@@ -101,7 +137,8 @@ git clone https://github.com/w0rldgeek/claude-skill-sims4-to-gta5.git
 cp -r claude-skill-sims4-to-gta5/sims4-to-gta5-clothing ~/.claude/skills/
 cp -r claude-skill-sims4-to-gta5/gta5-clothing-texture-design ~/.claude/skills/
 ```
-You can also put the folders into `.claude/skills/` of a single project.
+You can also put the folders into `.claude/skills/` of a single project. In Claude Code on your own computer, either run
+`scripts/setup_env.sh` or point Claude at an installed Blender 4.x with Sollumz.
 
 ## Usage
 
