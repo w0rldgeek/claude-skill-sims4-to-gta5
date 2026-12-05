@@ -1,71 +1,71 @@
 ---
 name: sims4-to-gta5-clothing
-description: Конвертация одежды из Sims 4 (FBX/.blend) в одежду педа GTA 5 (mp_f/mp_m_freemode_01) через Blender + Sollumz, с подгонкой под тело GTA и проверкой.
+description: Convert The Sims 4 clothing (FBX/.blend) into GTA 5 freemode ped clothing (mp_f/mp_m_freemode_01) with Blender + Sollumz, refitted to the GTA body and verified before delivery.
 ---
 
-# Sims 4 → GTA 5: одежда для freemode-педа
+# Sims 4 → GTA 5: clothing for the freemode ped
 
-Отвечай пользователю по-русски. Результат — XML CodeWalker (.ydd.xml + .ytd.xml + папки .dds) для gen8 и gen9, сцена .blend, превью.
+Reply in the user's language. The result is CodeWalker XML (`.ydd.xml` + `.ytd.xml` + `.dds` folders) for gen8 and gen9, a `.blend` scene and preview renders.
 
-## 0. Что нужно на входе
-- Исходник из Sims 4: FBX или .blend (меши `s4studio_mesh_*`, риг Sims, меши тела `top`/`bottom`), текстуры: несколько diffuse-цветов (PNG 2048×4096 с альфой), `normal.png`, `specular.png`, `specular.mask.png`.
-- Тело GTA в XML: `mp_f_freemode_01.yft.xml` (скелет) и тела слотов (`uppr_*`, `lowr_*`, `feet_*`, `head_*` .ydd.xml).
-- Если дали уже сконвертированную кем-то модель GTA с проблемами (слои, рваные швы) — попроси исходник Sims и делай с нуля; латать чужие слои бесполезно.
+## 0. Inputs
+- The Sims 4 source: FBX or .blend (garment meshes `s4studio_mesh_*`, the Sims rig, Sims body meshes `top`/`bottom`) and textures: several diffuse swatches (PNG 2048×4096 with alpha), `normal.png`, `specular.png`, `specular.mask.png`.
+- The GTA body in XML: `mp_f_freemode_01.yft.xml` (skeleton) and the slot body parts (`uppr_*`, `lowr_*`, `feet_*`, `head_*` `.ydd.xml`).
+- If the user gives a GTA model someone else already converted and it has problems (stacked layers, ragged seams), ask for the Sims source and start over. Patching someone else's layers does not work.
 
-## 1. Окружение
-- Нужна сеть. Если `curl` получает 403 от прокси — домены добавляются в настройках облачного окружения (▾ у названия чата → Edit cloud environment → Network access: Custom), НЕ в «Site permissions» (это только браузер). Действует только в новом чате. Домены: download.blender.org, github.com, codeload.github.com, objects.githubusercontent.com, api.github.com, pypi.org, files.pythonhosted.org, raw.githubusercontent.com.
-- Blender 4.5 LTS (linux tar.xz с download.blender.org), Sollumz (git clone последнего релиза, проверь `blender_manifest.toml` на совместимость), в python Blender: `ensurepip`, `pip install szio==<версия из Sollumz/dependencies.py>`, scipy. Симлинк аддона в `~/.config/blender/<ver>/scripts/addons/Sollumz`.
-- Импорт тела: `import_settings.dwd_import_external_skeleton='SAVED'`, `dwd_import_external_skeleton_saved_path=<yft.xml>`, `split_by_group=False`, `bpy.ops.sollumz.import_assets(directory=..., files=[{'name':...}])`.
+## 1. Environment
+- Network access is required. If `curl` gets 403 from the proxy, the domains are added in the cloud environment settings (▾ next to the chat title → Edit cloud environment → Network access: Custom), NOT in "Site permissions" (that only controls the browser). New settings apply only in a new chat. Domains: download.blender.org, github.com, codeload.github.com, objects.githubusercontent.com, api.github.com, raw.githubusercontent.com, pypi.org, files.pythonhosted.org.
+- Blender 4.5 LTS (linux tar.xz from download.blender.org) and Sollumz (git clone of the latest release; check `blender_manifest.toml` for compatibility). In Blender's Python: `ensurepip`, `pip install szio==<version from Sollumz/dependencies.py>`, scipy. Symlink the add-on into `~/.config/blender/<ver>/scripts/addons/Sollumz`.
+- Importing the body: `import_settings.dwd_import_external_skeleton='SAVED'`, `dwd_import_external_skeleton_saved_path=<yft.xml>`, `split_by_group=False`, `bpy.ops.sollumz.import_assets(directory=..., files=[{'name': ...}])`.
 
-## 2. Разбор исходника
-1. Выгрузи из .blend/FBX: вершины в мировых координатах, полигоны, UV0 по лупам, веса по именам групп; то же для мешей тела Sims `top`/`bottom`; позиции костей рига (`head_local` в мире).
-2. Одежда — это `s4studio_mesh_*`, а НЕ `top`/`bottom` (это голое тело Sims). Ошибка с этим уже стоила переделки.
-3. Найди связные компоненты (сваривая вершины по позиции 1e-5). Отрисуй их цветами + с текстурой. Удали прозрачные заглушки (компоненты, чьи UV попадают в альфу <128 diffuse): кисти рук, вставки в горловине и т.п.
-4. Проверь дубли граней (двусторонние места) — их не удаляй, обработаешь на шаге 5.
+## 2. Analyse the source
+1. Export from the .blend/FBX: vertices in world space, polygons, UV0 per loop, weights by vertex-group name; the same for the Sims body meshes `top`/`bottom`; rig bone positions (`head_local` in world space).
+2. The garment is `s4studio_mesh_*`, NOT `top`/`bottom` (those are the bare Sims body). Mixing them up has already cost a full redo.
+3. Find connected components (weld vertices by position at 1e-5). Render them colour-coded and textured. Remove transparent placeholders (components whose UVs land on diffuse alpha < 128): hands, neck fillers and the like.
+4. Check for duplicate faces (double-sided areas). Do not delete them; they are handled in step 5.
 
-## 3. Подгонка под тело GTA (главное)
-- Ретаргет по костям (LBS по весам Sims): для каждой ветки (ключица/плечо/предплечье/кисть L,R; шея; голова) — поворот+масштаб вдоль кости Sims→GTA. Торс: кусочно-линейная карта высоты по ориентирам (пах, таз, шея) Sims→GTA, +смещение по Y.
-- Затем «дельта тела»: найди для каждой точки одежды ближайшую точку ретаргетнутого тела Sims, перенеси эту точку на тело GTA и сдвинь одежду на эту разницу (`corr = closest_on_GTA(cs) - cs`). НЕ пересчитывай отступ ткани от тела по нормали GTA — это даёт вздутия на боках/талии.
-- Сгладь поле коррекции по сваренной топологии (~25–60 итераций).
-- Зазор до тела 8–12 мм: проверяй только по торсу и рукам тела GTA (исключи бёдра и кисти, иначе ложные выталкивания), несколько раундов со сглаживанием толчка.
-- Подмышки: рукав часто входит в бок кофты — выталкивай точки рукава из панели торса и расслабляй зону (Taubin λ=0.5/μ=-0.52).
-- Смятые зоны (прорези карманов, боковые швы) — локальное Taubin с плавным весом, потом снова проверка зазора.
-- Для штанов из Sims: перед нижним ремапом высоты подгоняй по пах/колено/талия; пояс подтягивай к телу, чтобы закрыть шов с торсом.
-- НИКОГДА не прячь одну поверхность под другой на 1–5 мм ради «склейки» — в OpenIV/игре это пробивается зубцами. Двойной слой либо удалить, либо разнести ≥1.5 мм только для изнанки двусторонних мест.
+## 3. Refit to the GTA body (the core)
+- Bone retarget (LBS with the Sims weights): for each chain (clavicle/upper arm/forearm/hand L and R; neck; head), rotation plus scale along the bone, Sims → GTA. Torso: a piecewise-linear height map by landmarks (crotch, pelvis, neck) Sims → GTA, plus a Y offset.
+- Then the body delta: for each garment point find the closest point on the retargeted Sims body, find where that point lands on the GTA body, and move the garment by that difference (`corr = closest_on_GTA(cs) - cs`). Do NOT recompute the fabric offset along the GTA body normal: that creates bulges on the sides and waist.
+- Smooth the correction field over the welded topology (about 25–60 iterations).
+- Clearance 8–12 mm: test only against the GTA torso and arms (exclude thighs and hands, otherwise you get false pushes); several rounds with the push smoothed.
+- Armpits: the sleeve often enters the side panel. Push sleeve points out of the torso panel and relax the area (Taubin λ = 0.5 / μ = −0.52).
+- Crumpled areas (pocket slits, side seams): local Taubin smoothing with a soft weight, then re-check clearance.
+- Trousers from Sims: remap height by crotch/knee/waist; pull the waistband in to close the seam with the torso.
+- NEVER hide one surface 1–5 mm under another to "glue" them: in OpenIV and in game it shows through as jagged teeth. Either delete the doubled layer or, only for the inside of double-sided areas, offset it by at least 1.5 mm.
 
-## 4. Веса
-- Около кожи (<15 мм) — веса тела GTA (барицентрически с ближайшего треугольника uppr/lowr), на свободной ткани (>50 мм) — веса Sims, смапленные на кости GTA (Clavicle, UpperArm, ArmRoll, Forearm, ForeArmRoll, Elbow, Hand, Spine1–3, Neck_1, Pelvis), между — плавный переход. Пальцы и ThighRoll сливай в Hand/Pelvis. Максимум 4 кости, нормализация.
+## 4. Skin weights
+- Near the skin (< 15 mm): GTA body weights (barycentric from the closest triangle of uppr/lowr). On loose fabric (> 50 mm): the Sims weights mapped to GTA bones (Clavicle, UpperArm, ArmRoll, Forearm, ForeArmRoll, Elbow, Hand, Spine1–3, Neck_1, Pelvis). Blend smoothly in between. Merge fingers and ThighRoll into Hand/Pelvis. At most 4 bones, normalised.
 
-## 5. Сборка в Blender + экспорт
-- Открой .blend с импортированным телом нужного слота (например uppr для jbib), создай меш из вершин/полигонов, UV `UVMap 0` и копия `UVMap 1`, цвета `Color 1` = (1, 128/255, 0, 1) и `Color 2` = 0 через `foreach_set('color_srgb', ...)`.
-- UV Sims: одежда в нижней половине атласа 1:2 → `v*2` (или кроп нужной области и ремап).
-- Нормали: усреднить по швам UV, но не смешивать внешнюю и изнаночную копии (знак скалярного произведения). Изнанку двусторонних мест сдвинуть на 1.5 мм внутрь.
-- Материал — копия ped-материала тела, подменить `DiffuseSampler`/`BumpSampler`/`SpecSampler`; параметры через `node.set(0, val)`.
-- Подменить `data` у объекта drawable model, очистить группы, добавить новые, `sz_lods.high.mesh = me`, остальные LOD = None. Переименовать (`jbib_000_u`, `lowr_000_u` и т.д.).
-- Экспорт: `export_settings.target_formats={'CWXML'}`, `bpy.ops.sollumz.export_assets(directory=..., direct_export=True)` → gen8 и gen9. Бинарник здесь не собрать (PyMateria только Windows) — пользователь делает CodeWalker → Import XML.
-- После экспорта пропатчи в TextureDictionary: Usage (NORMAL/SPECULAR), MipLevels по заголовку DDS, Format, Unk32=128.
-- Проверь тангенты: знак w должен совпадать с конвенцией ванильного тела (сравни скриптом с uppr/lowr тела); нулевых нормалей нет; сумма весов 255.
+## 5. Build in Blender and export
+- Open a .blend with the imported body of the target slot (for example uppr for jbib). Create the mesh from vertices/polygons, UV `UVMap 0` plus a copy `UVMap 1`, colours `Color 1` = (1, 128/255, 0, 1) and `Color 2` = 0 via `foreach_set('color_srgb', ...)`.
+- Sims UVs: the garment is in the lower half of the 1:2 atlas → `v * 2` (or crop the needed region and remap).
+- Normals: average across UV seams, but never mix the outer and inner copies (check the sign of the dot product). Offset the inside of double-sided areas 1.5 mm inwards.
+- Material: a copy of the body's ped material; swap `DiffuseSampler`/`BumpSampler`/`SpecSampler`; set parameters with `node.set(0, value)`.
+- Replace `data` on the drawable-model object, clear and recreate vertex groups, `sz_lods.high.mesh = me`, other LODs = None. Rename (`jbib_000_u`, `lowr_000_u`, …).
+- Export: `export_settings.target_formats = {'CWXML'}`, `bpy.ops.sollumz.export_assets(directory=..., direct_export=True)` → gen8 and gen9. Binary files cannot be built here (PyMateria is Windows-only); the user runs CodeWalker → Import XML.
+- After export, patch the TextureDictionary: Usage (NORMAL/SPECULAR), MipLevels from the DDS header, Format, Unk32 = 128.
+- Check tangents: the sign of w must match the vanilla body's convention (compare with the body's uppr/lowr in a script); no zero normals; weights sum to 255.
 
-## 6. Текстуры
-- Diffuse: кроп области одежды, заполнить прозрачные пиксели ближайшими (distance_transform_edt indices), сохранить разрешение. Каждый цвет Sims → отдельный `*_diff_000_<a..d>_uni`.
-- Normal Sims: X в альфе, Y в зелёном → восстановить Z, записать RGB.
-- Spec: интенсивность из specular+mask, низкая для ткани.
-- DDS через ImageMagick: `-define dds:compression=dxt1 -define dds:mipmaps=N` (spec — dxt5). ytd.xml с Width/Height/MipLevels по факту.
+## 6. Textures
+- Diffuse: crop the garment area, fill transparent pixels with the nearest opaque ones (distance_transform_edt indices), keep the resolution. Each Sims swatch → its own `*_diff_000_<a..d>_uni`.
+- Sims normal map: X in alpha, Y in green → rebuild Z and write RGB.
+- Specular: intensity from specular + mask, low for fabric.
+- DDS with ImageMagick: `-define dds:compression=dxt1 -define dds:mipmaps=N` (specular: dxt5). `.ytd.xml` with the real Width/Height/MipLevels.
 
-## 7. Проверка до отправки (обязательно)
-- Рендеры Cycles: всё тело (торс/ноги/ступни/голова из XML пользователя), спереди/3/4/сбоку/сзади.
-- Жёсткий свет (солнце, angle 0.02) + шейдер «изнанка красным» — ищи пробой слоёв, щели, рваные края; увеличь проблемные зоны.
-- Поза: рука вперёд/вверх, локоть согнут, наклон корпуса, шаг — тело не должно проступать.
-- Срезы/силуэты (matplotlib) исходника Sims vs результата — форма и крой должны совпасть.
-- Честно пиши, что в игре/OpenIV не проверено.
+## 7. Verify before delivery (mandatory)
+- Cycles renders on the full body (torso/legs/feet/head from the user's XML): front, 3/4, side, back.
+- Harsh light (sun, angle 0.02) plus a "backfaces in red" shader: look for layers showing through, gaps, ragged edges; zoom into problem areas.
+- Pose: arm forward/up, elbow bent, torso bent, a step. The body must not poke through.
+- Cross-sections/silhouettes (matplotlib) of the Sims source vs the result: shape and cut must match.
+- State honestly that it has not been checked in game or in OpenIV.
 
-## 8. Сдача
-- Архив: gen8/, gen9/, *.ytd.xml + папки dds, скелет, blender/*.blend, _source_png/, preview, README (что сделано, как собрать в CodeWalker, переименование слота, Durty Cloth Tool для аддона).
-- Отправь превью и zip через SendUserFile, коротко опиши изменения и известные мелочи.
+## 8. Delivery
+- Archive: gen8/, gen9/, `*.ytd.xml` with their dds folders, the skeleton, blender/*.blend, _source_png/, preview, README (what was done, how to build in CodeWalker, renaming the slot, Durty Cloth Tool for add-ons).
+- Send the preview and the zip with SendUserFile and briefly describe the changes and any known minor issues.
 
-## Частые жалобы и их причины
-- «Обтягивает» — взят меш тела Sims вместо меша одежды.
-- «Вздутие на боку» — отступ по нормали GTA вместо дельты тела.
-- «Линия/зубцы на шве, тёмные точки в OpenIV» — спрятанный слой под слоем; убрать слой.
-- «Пятна/рваные края у кармана» — смятая геометрия + резкий рельеф в normal: сгладить геометрию и смягчить normal локально.
-- «Странный свет рельефа» — знак тангентов.
+## Common complaints and their causes
+- "It hugs the body": the Sims body mesh was used instead of the garment mesh.
+- "Bulge on the side": offset along the GTA normal instead of the body delta.
+- "Line/teeth on a seam, dark dots in OpenIV": a layer hidden under another layer; remove it.
+- "Spots/ragged edges at the pocket": crumpled geometry plus harsh normal-map relief; smooth the geometry and soften the normal map locally.
+- "Odd lighting on the relief": tangent sign.
